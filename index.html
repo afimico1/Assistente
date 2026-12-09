@@ -33,7 +33,7 @@ h1{font-family:'Oxanium',system-ui,sans-serif;font-weight:600;font-size:1.15rem;
 .icon-btn:focus-visible,.orb:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ice);outline-offset:3px}
 
 .stage{padding:10px 0 4px;text-align:center}
-.orb{width:min(58vw,250px);aspect-ratio:1;margin:0 auto;display:block;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent;border-radius:50%}
+.orb{width:min(54vw,230px);aspect-ratio:1;margin:0 auto;display:block;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent;border-radius:50%}
 .orb svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 16px color-mix(in srgb,var(--c) 55%,transparent));transition:filter .6s}
 .orb circle{transition:stroke .6s}
 .orb [data-a]{transform-box:fill-box;transform-origin:center}
@@ -63,6 +63,9 @@ h1{font-family:'Oxanium',system-ui,sans-serif;font-weight:600;font-size:1.15rem;
 
 .status{min-height:2.6em;margin:10px 22px 0;color:var(--dim);font-size:.95rem;line-height:1.4}
 .status.err{color:var(--red)}
+.modes{display:flex;justify-content:center;flex-wrap:wrap;gap:6px;margin-top:10px}
+.mode{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:8px 14px;font:inherit;font-size:.88rem;cursor:pointer}
+.mode[aria-pressed="true"]{border-color:var(--ice);color:var(--ice)}
 .cont{margin-top:8px;display:inline-flex;align-items:center;background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:8px 14px;font:inherit;font-size:.88rem;cursor:pointer}
 .cont[aria-pressed="true"]{background:var(--ice);border-color:var(--ice);color:var(--ink);font-weight:500}
 
@@ -123,6 +126,11 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
     </svg>
   </button>
   <p class="status" id="status" aria-live="polite">Tocca il cerchio per parlare.</p>
+  <div class="modes" role="group" aria-label="Modalità">
+    <button type="button" class="mode" data-mode="chat" aria-pressed="true">Chiacchierata</button>
+    <button type="button" class="mode" data-mode="spiega" aria-pressed="false">Spiegami</button>
+    <button type="button" class="mode" data-mode="interroga" aria-pressed="false">Interrogami</button>
+  </div>
   <button type="button" class="cont" id="cont" aria-pressed="false">Conversazione continua: spenta</button>
 </section>
 
@@ -150,6 +158,13 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
   <label for="user">Come ti chiama</label>
   <input id="user" type="text" placeholder="Per esempio il tuo nome">
 
+  <label for="level">Livello di studio</label>
+  <select id="level">
+    <option value="media">Scuola media</option>
+    <option value="superiore">Scuola superiore</option>
+    <option value="universita">Università</option>
+  </select>
+
   <label for="voice">Voce</label>
   <select id="voice"></select>
 
@@ -167,7 +182,7 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
     <button type="button" class="main" id="save">Salva</button>
   </div>
 </dialog>
-
+  
 <script>
 const $ = s => document.querySelector(s);
 const IDLE = 'Tocca il cerchio per parlare.';
@@ -180,6 +195,7 @@ const cfg = {
   model: store.get('model', 'gemini-flash-lite-latest'),
   name:  store.get('name', 'Vega'),
   user:  store.get('user', ''),
+  level: store.get('level', 'superiore'),
   voice: store.get('voice', ''),
   pitch: store.get('pitch', '0.85'),
   rate:  store.get('rate', '1'),
@@ -199,6 +215,14 @@ let speakToken = 0;
 let continuous = false;
 let silence = 0;
 let wakeLock = null;
+let mode = store.get('mode', 'chat');
+
+const LEVELS = { media: 'scuola media', superiore: 'scuola superiore', universita: 'università' };
+const MODES = {
+  chat: { ask: '' },
+  spiega: { ask: 'Che argomento vuoi che ti spieghi?' },
+  interroga: { ask: 'Su quale argomento vuoi essere interrogato?' }
+};
 
 /* ---------- interfaccia ---------- */
 function setState(state, text, isError){
@@ -331,6 +355,33 @@ function listenAuto(){
 function afterSpeaking(){
   if(continuous) setTimeout(listenAuto, 700);
 }
+function cancelListening(){
+  const r = rec;
+  rec = null;
+  listening = false;
+  try{ if(r) r.abort(); }catch(e){}
+}
+
+/* ---------- modalità studio ---------- */
+function setMode(m, announce){
+  if(!MODES[m]) m = 'chat';
+  mode = m;
+  store.set('mode', m);
+  history = [];
+  document.querySelectorAll('.mode').forEach(b => {
+    b.setAttribute('aria-pressed', b.getAttribute('data-mode') === m ? 'true' : 'false');
+  });
+  if(!announce) return;
+  cancelListening();
+  stopSpeaking();
+  const q = MODES[m].ask;
+  if(q){
+    addMsg('ai', q);
+    speak(q, { onDone: afterSpeaking });
+  } else {
+    setState('idle', IDLE);
+  }
+}
 
 /* ---------- voce: riconoscimento ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -415,12 +466,25 @@ function listen(){
 /* ---------- collegamento a Gemini ---------- */
 function systemPrompt(){
   const now = new Date().toLocaleString('it-IT', { dateStyle: 'full', timeStyle: 'short' });
-  return 'Sei ' + (cfg.name || 'un assistente') + ', assistente vocale personale' + (cfg.user ? ' di ' + cfg.user : '') + '. ' +
+  const level = LEVELS[cfg.level] || LEVELS.superiore;
+  let s = 'Sei ' + (cfg.name || 'un assistente') + ', assistente vocale personale' + (cfg.user ? ' di ' + cfg.user : '') + '. ' +
     'Parli in italiano con tono calmo, elegante e leggermente ironico, come un maggiordomo digitale competente. ' +
-    'Le tue risposte vengono lette ad alta voce: sii breve (di solito da una a tre frasi), usa frasi semplici, senza elenchi, senza markdown e senza emoji. ' +
-    'Se l\'utente sbaglia o dice qualcosa di inesatto, correggilo con garbo invece di dargli ragione. Se non sai una cosa, dillo. ' +
-    'In questa versione non hai accesso a internet, all\'agenda né a promemoria reali: se te li chiedono, spiegalo con onestà. ' +
-    'Data e ora attuali: ' + now + '.';
+    'Le tue risposte vengono lette ad alta voce: usa frasi semplici, senza elenchi, senza markdown e senza emoji, e scrivi formule e simboli a parole. ' +
+    'Se l\'utente sbaglia o dice qualcosa di inesatto, correggilo con garbo invece di dargli ragione. Se non sei sicuro di un dato, di una data o di una formula, dillo apertamente. ' +
+    'In questa versione non hai accesso a internet, all\'agenda né a promemoria reali: se te li chiedono, spiegalo con onestà. ';
+  if(mode === 'spiega'){
+    s += 'Modalità studio: spiegazione. Il livello dello studente è: ' + level + '. ' +
+      'Se l\'argomento non è chiaro, chiedilo. Spiega in modo chiaro, in tre-sei frasi per volta, con un esempio concreto, poi chiedi se vuole continuare o approfondire un punto. ';
+  } else if(mode === 'interroga'){
+    s += 'Modalità studio: interrogazione orale. Il livello dello studente è: ' + level + '. ' +
+      'Se non ti ha ancora detto l\'argomento, chiediglielo. Poi fai una sola domanda alla volta. ' +
+      'Quando risponde, di\' chiaramente se la risposta è corretta, parzialmente corretta o sbagliata, spiega in poche frasi la risposta giusta se serve, e poi fai la domanda successiva, un po\' più difficile se è andato bene. ' +
+      'Non fare complimenti inutili e non dare ragione per cortesia: se la risposta è sbagliata, dillo con garbo ma senza giri di parole. ' +
+      'Dopo cinque domande fai un breve riepilogo di cosa sa bene e cosa deve ripassare, e chiedi se vuole continuare. ';
+  } else {
+    s += 'Sii breve: di solito da una a tre frasi. ';
+  }
+  return s + 'Data e ora attuali: ' + now + '.';
 }
 
 async function ask(text){
@@ -430,6 +494,7 @@ async function ask(text){
   addMsg('me', text);
   history.push({ role: 'user', parts: [{ text }] });
   history = history.slice(-14);
+  while(history.length && history[0].role !== 'user') history.shift();
   setState('thinking', 'Ci sto pensando…');
   try{
     const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(cfg.model) + ':generateContent';
@@ -477,6 +542,7 @@ function openSettings(firstTime){
   $('#model').value = cfg.model;
   $('#name').value = cfg.name;
   $('#user').value = cfg.user;
+  $('#level').value = cfg.level;
   $('#pitch').value = cfg.pitch;
   $('#rate').value = cfg.rate;
   $('#keyHint').textContent = firstTime
@@ -500,6 +566,7 @@ $('#save').onclick = () => {
   cfg.model = $('#model').value.trim() || 'gemini-flash-lite-latest';
   cfg.name = $('#name').value.trim() || 'Vega';
   cfg.user = $('#user').value.trim();
+  cfg.level = $('#level').value;
   cfg.voice = $('#voice').value;
   cfg.pitch = $('#pitch').value;
   cfg.rate = $('#rate').value;
@@ -529,12 +596,9 @@ $('#orb').onclick = () => {
 $('#mic').onclick = () => $('#orb').click();
 $('#cont').onclick = () => {
   if(continuous){
-    const r = rec;
-    rec = null;
-    listening = false;
+    cancelListening();
     setContinuous(false);
     stopSpeaking();
-    try{ if(r) r.abort(); }catch(e){}
     setState('idle', IDLE);
     return;
   }
@@ -543,6 +607,9 @@ $('#cont').onclick = () => {
   stopSpeaking();
   listen();
 };
+document.querySelectorAll('.mode').forEach(b => {
+  b.onclick = () => setMode(b.getAttribute('data-mode'), true);
+});
 $('#form').onsubmit = e => {
   e.preventDefault();
   const t = $('#text').value.trim();
@@ -553,6 +620,7 @@ $('#form').onsubmit = e => {
 };
 
 applyTheme(cfg.theme);
+setMode(mode, false);
 applyName();
 fillVoices();
 if(!cfg.key) setTimeout(() => openSettings(true), 400);
