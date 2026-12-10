@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Habit Pet</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--text:#1f2430;--muted:#6b7280;--line:#e5e1d8;--accent:#6c5ce7;color-scheme:light dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#14161c;--card:#1e222b;--text:#eef0f4;--muted:#9aa3b2;--line:#2c313c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.4}
+main{max-width:480px;margin:0 auto;padding:16px}
+.head{display:flex;justify-content:space-between;align-items:center}
+.badge{padding:4px 12px;border-radius:999px;font-weight:700;color:#1a1a1a}
+.pts{font-size:1.4rem;font-weight:800}
+.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:6px 0 2px}
+.bar i{display:block;height:100%;border-radius:99px;transition:width .4s}
+.small{font-size:.82rem;color:var(--muted)}
+.petbox{text-align:center;margin:10px 0}
+.petbox svg{width:160px;height:160px}
+.bounce svg{animation:b 1s ease-in-out infinite}
+@keyframes b{50%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.bounce svg{animation:none}}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:12px}
+.msg{text-align:center}
+h2{font-size:1rem;margin:16px 4px 8px}
+.q{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:8px}
+.q .ck{width:26px;height:26px;border-radius:50%;border:2px solid var(--muted);display:grid;place-items:center;flex:none;font-weight:800;color:#fff}
+.q.on{opacity:.75}.q.on .ck{background:#22a559;border-color:#22a559}
+.q span.t{flex:1}.q b{color:var(--accent)}
+textarea,input{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px}
+textarea{min-height:130px;resize:vertical}
+.go{width:100%;margin-top:8px;padding:12px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:700}
+.go:disabled{opacity:.5}
+.err{color:#d6336c;margin:8px 0 0}
+.delta{font-size:1.3rem;font-weight:800}
+ul{margin:6px 0 0;padding-left:18px}
+details{margin-top:16px}
+summary{color:var(--muted);font-size:.9rem}
+label{display:block;font-size:.85rem;margin:10px 0 4px;color:var(--muted)}
+.reset{display:block;margin:20px auto 0;background:none;border:0;color:var(--muted);text-decoration:underline;font-size:.85rem}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const LEAGUES=[{n:"Bronzo",min:0,c:"#d9985a"},{n:"Argento",min:300,c:"#b8c2ce"},{n:"Oro",min:800,c:"#f5c518"},{n:"Diamante",min:1600,c:"#4cc9f0"},{n:"Leggenda",min:3000,c:"#d946ef"}];
+const POOL=[
+ {id:"q1",t:"Bevi un bicchiere d’acqua appena sveglio",p:10},
+ {id:"q2",t:"10 minuti di ripasso o lettura",p:15},
+ {id:"q3",t:"Fai una camminata di 15 minuti",p:15},
+ {id:"q4",t:"5 minuti di stretching",p:10},
+ {id:"q5",t:"Mangia un frutto o una verdura",p:10},
+ {id:"q6",t:"Niente telefono per 30 minuti prima di dormire",p:20},
+ {id:"q7",t:"Riordina la scrivania o la stanza",p:10},
+ {id:"q8",t:"Scrivi 3 cose per cui sei grato",p:10},
+ {id:"q9",t:"20 flessioni o squat",p:15},
+ {id:"q10",t:"Vai a letto all’ora che ti sei dato",p:15},
+ {id:"q11",t:"3 minuti di respirazione profonda",p:10},
+ {id:"q12",t:"Studia un argomento nuovo per 20 minuti",p:20}
+];
+const MSG=[
+ ["Ho un po’ di sonno… ci muoviamo?","Oggi non abbiamo ancora fatto niente. Proviamo una quest?"],
+ ["Si parte! Continua così.","Bene, ma possiamo fare di più."],
+ ["Che bella giornata di impegno!","Sono fiero di te, ancora un piccolo sforzo."],
+ ["Giornata fantastica! Sei una macchina!","Wow, che energia! Ti meriti un applauso."]
+];
+let S={total:0,day:"",dayPts:0,quests:{},report:null,key:"",model:"gemini-3.5-flash"};
+let draft="",err="",busy=false,note="",confirmReset=false;
+function today(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function load(){
+ try{const r=localStorage.getItem("habitpet2");if(r){const o=JSON.parse(r);if(o&&typeof o==="object")S=Object.assign(S,o)}}catch(e){}
+ if(S.day!==today()){S.day=today();S.dayPts=0;S.quests={};S.report=null}
+}
+function save(){try{localStorage.setItem("habitpet2",JSON.stringify(S))}catch(e){}}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function leagueIdx(t){let i=0;LEAGUES.forEach((l,k)=>{if(t>=l.min)i=k});return i}
+function todayQuests(){
+ let n=0;for(const ch of S.day)n+=ch.charCodeAt(0);
+ return [0,4,8].map(o=>POOL[(n+o)%POOL.length]);
+}
+function addPoints(d){
+ const b=leagueIdx(S.total);
+ S.total=Math.max(0,S.total+d);S.dayPts=Math.max(0,S.dayPts+d);
+ const a=leagueIdx(S.total);
+ note=a>b?"🎉 Sei salito in lega "+LEAGUES[a].n+"! Guarda come mi sono trasformato!":"";
+}
+function toggleQuest(id){
+ const q=POOL.find(x=>x.id===id);
+ if(S.quests[id]){delete S.quests[id];addPoints(-q.p)}else{S.quests[id]=1;addPoints(q.p)}
+ save();render();
+}
+const SYS="Sei il coach di un’app di abitudini salutari, tono amichevole e un po’ da assistente alla JARVIS. L’utente racconta la sua giornata. Estrai SOLO ciò che dichiara, senza inventare. Rispondi esclusivamente con un JSON di questa forma: {\"water_glasses\":numero intero di bicchieri d’acqua,\"study_blocks\":numero di blocchi da 30 minuti di studio,\"sport_sessions\":numero di sessioni di sport,\"other\":[{\"name\":\"altra attività salutare\",\"points\":da 1 a 15}],\"quests_done\":[id delle quest completate tra quelle elencate],\"bonus\":intero da -10 a 10 secondo impegno e scelte della giornata,\"comment\":\"massimo 2 frasi in italiano, onesto e incoraggiante\"}";
+async function send(){
+ if(!S.key){err="Inserisci prima la chiave Gemini nelle impostazioni ⚙️ in fondo alla pagina.";render();return}
+ if(draft.trim().length<10){err="Racconta un po’ di più della tua giornata.";render();return}
+ busy=true;err="";render();
+ try{
+  const qs=todayQuests().map(q=>q.id+": "+q.t).join("\n");
+  const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(S.model)+":generateContent",{
+   method:"POST",
+   headers:{"Content-Type":"application/json","x-goog-api-key":S.key},
+   body:JSON.stringify({
+    systemInstruction:{parts:[{text:SYS}]},
+    contents:[{role:"user",parts:[{text:"Quest di oggi:\n"+qs+"\n\nIl mio racconto:\n"+draft}]}],
+    generationConfig:{responseMimeType:"application/json",temperature:0.3}
+   })
+  });
+  if(!res.ok)throw new Error("errore "+res.status);
+  const data=await res.json();
+  const t=data.candidates[0].content.parts.map(p=>p.text||"").join("").replace(/```json|```/g,"").trim();
+  apply(JSON.parse(t));
+ }catch(e){err="Il coach non ha risposto ("+e.message+"). Controlla chiave e nome del modello nelle impostazioni."}
+ busy=false;render();
+}
+function apply(r){
+ const n=(v,m)=>Math.max(0,Math.min(m,Math.floor(+v||0)));
+ const w=n(r.water_glasses,8),st=n(r.study_blocks,4),sp=n(r.sport_sessions,2);
+ const lines=[];
+ if(w)lines.push("💧 Acqua ×"+w+" → +"+w*5);
+ if(st)lines.push("📚 Studio ×"+st+" → +"+st*15);
+ if(sp)lines.push("🏃 Sport ×"+sp+" → +"+sp*25);
+ let other=0;
+ (Array.isArray(r.other)?r.other:[]).slice(0,5).forEach(o=>{const p=n(o&&o.points,15);if(p&&other+p<=30){other+=p;lines.push("⭐ "+String(o.name||"Attività").slice(0,40)+" → +"+p)}});
+ let qp=0;
+ (Array.isArray(r.quests_done)?r.quests_done:[]).forEach(id=>{const q=todayQuests().find(x=>x.id===id);if(q&&!S.quests[id]){S.quests[id]=1;qp+=q.p;lines.push("🎯 Quest: "+q.t+" → +"+q.p)}});
+ let base=w*5+st*15+sp*25+other+qp;
+ let bonus=Math.max(-10,Math.min(10,Math.round(+r.bonus||0)));
+ let malus=0;
+ if(base===0&&Object.keys(S.quests).length===0){malus=-10;bonus=Math.min(bonus,0);lines.push("😴 Giornata senza attività → -10")}
+ if(bonus)lines.push("🧭 Giudizio del coach → "+(bonus>0?"+":"")+bonus);
+ const delta=base+bonus+malus;
+ addPoints(delta);
+ S.report={lines,delta,comment:String(r.comment||"").slice(0,300)};
+ save();
+}
+function pet(mood,li){
+ const col=LEAGUES[li].c;
+ const eyes=mood===3?'<text x="36" y="50" font-size="16" text-anchor="middle">★</text><text x="64" y="50" font-size="16" text-anchor="middle">★</text>':'<circle cx="36" cy="45" r="4.5" fill="#222"/><circle cx="64" cy="45" r="4.5" fill="#222"/>';
+ const brows=mood===0?'<path d="M28 36 L43 41 M72 36 L57 41" stroke="#222" stroke-width="2.5" stroke-linecap="round"/>':"";
+ const mouth=["M40 70 Q50 62 60 70","M41 66 L59 66","M38 62 Q50 76 62 62","M36 60 Q50 82 64 60 Z"][mood];
+ const cheeks=mood>=2?'<circle cx="26" cy="58" r="5" fill="#ff8fa3" opacity=".6"/><circle cx="74" cy="58" r="5" fill="#ff8fa3" opacity=".6"/>':"";
+ const crown=li>=2?'<path d="M36 26 L38 10 L46 20 L50 8 L54 20 L62 10 L64 26 Z" fill="#ffd43b" stroke="#b8860b" stroke-width="1.5" stroke-linejoin="round"/>':"";
+ const spark=li>=3?'<text x="8" y="20" font-size="14">✨</text><text x="82" y="30" font-size="14">✨</text>':"";
+ const aura=li>=4?'<circle cx="50" cy="55" r="46" fill="none" stroke="'+col+'" stroke-width="2" opacity=".5"/>':"";
+ return '<svg viewBox="0 0 100 100" role="img" aria-label="Il tuo animaletto">'+aura+'<path d="M18 38 L24 14 L40 28 Z M82 38 L76 14 L60 28 Z" fill="'+col+'"/><ellipse cx="50" cy="58" rx="38" ry="34" fill="'+col+'"/>'+crown+eyes+brows+cheeks+'<path d="'+mouth+'" fill="'+(mood===3?"#7a1f2b":"none")+'" stroke="#222" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'+spark+'</svg>';
+}
+function render(){
+ const li=leagueIdx(S.total),L=LEAGUES[li],next=LEAGUES[li+1];
+ const pct=next?Math.min(100,(S.total-L.min)/(next.min-L.min)*100):100;
+ const r=Math.min(1,S.dayPts/120);
+ const mood=r<0.1?0:r<0.4?1:r<0.75?2:3;
+ const m=MSG[mood];
+ let h='<div class="head"><span class="badge" style="background:'+L.c+'">'+L.n+'</span><span class="pts">'+S.total+' pt</span></div>';
+ h+='<div class="bar"><i style="width:'+pct+'%;background:'+L.c+'"></i></div>';
+ h+='<div class="small">'+(next?"Mancano "+(next.min-S.total)+" punti per la lega "+next.n:"Hai raggiunto la lega massima!")+'</div>';
+ h+='<div class="petbox'+(mood===3?" bounce":"")+'">'+pet(mood,li)+'</div>';
+ h+='<div class="box msg">'+esc(note||m[S.total%m.length])+'</div>';
+ h+='<h2>🎯 Quest di oggi</h2>';
+ todayQuests().forEach(q=>{const on=S.quests[q.id];h+='<button class="q'+(on?" on":"")+'" data-q="'+q.id+'"><span class="ck">'+(on?"✓":"")+'</span><span class="t">'+q.t+'</span><b>+'+q.p+'</b></button>'});
+ h+='<h2>🌙 Racconto serale</h2>';
+ if(S.report){
+  h+='<div class="box"><div class="delta">'+(S.report.delta>=0?"+":"")+S.report.delta+' punti oggi</div><ul>'+S.report.lines.map(x=>"<li>"+esc(x)+"</li>").join("")+'</ul>'+(S.report.comment?'<p>💬 '+esc(S.report.comment)+'</p>':"")+'<div class="small">Il prossimo racconto sarà disponibile domani.</div></div>';
+ }else{
+  h+='<div class="box"><div class="small" style="margin-bottom:6px">Racconta cosa hai fatto oggi: acqua, studio, sport, cibo, tutto. Il coach assegna i punti.</div><textarea id="dr" placeholder="Oggi ho bevuto 5 bicchieri d’acqua, studiato un’ora e fatto una corsa…"'+(busy?" disabled":"")+'>'+esc(draft)+'</textarea><button class="go" id="go"'+(busy?" disabled":"")+'>'+(busy?"Il coach sta leggendo…":"Invia al coach")+'</button>'+(err?'<p class="err">'+esc(err)+'</p>':"")+'</div>';
+ }
+ h+='<details'+(S.key?"":" open")+'><summary>⚙️ Impostazioni</summary><label for="ky">Chiave Gemini (resta solo su questo telefono)</label><input id="ky" type="password" autocomplete="off" value="'+esc(S.key)+'"><label for="md">Nome del modello</label><input id="md" value="'+esc(S.model)+'"></details>';
+ h+='<button class="reset" id="rs">'+(confirmReset?"Sicuro? Tocca di nuovo per azzerare i punti":"Azzera tutti i punti")+'</button>';
+ document.getElementById("app").innerHTML=h;
+ document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>toggleQuest(b.dataset.q));
+ const dr=document.getElementById("dr");if(dr)dr.oninput=()=>{draft=dr.value};
+ const go=document.getElementById("go");if(go)go.onclick=send;
+ document.getElementById("ky").onchange=e=>{S.key=e.target.value.trim();save()};
+ document.getElementById("md").onchange=e=>{S.model=e.target.value.trim()||"gemini-3.5-flash";save()};
+ document.getElementById("rs").onclick=()=>{
+  if(!confirmReset){confirmReset=true;render();return}
+  S.total=0;S.dayPts=0;S.quests={};S.report=null;confirmReset=false;note="";save();render();
+ };
+}
+load();render();
+</script>
+</body>
+</html>
