@@ -94,6 +94,26 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
 .row button{flex:1;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--ink);color:var(--mist);font:inherit;cursor:pointer}
 .row button.main{background:var(--ice);color:var(--ink);border-color:var(--ice);font-weight:500}
 
+.hbtns{display:flex;gap:8px}
+.icon-btn{position:relative}
+.badge{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--ice);color:var(--ink);font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:.7rem;line-height:18px;font-weight:600}
+.badge[hidden]{display:none}
+.toast{position:fixed;left:14px;right:14px;top:calc(env(safe-area-inset-top) + 10px);z-index:50;display:flex;align-items:center;gap:12px;background:var(--ice);color:var(--ink);border-radius:14px;padding:12px 14px;font-size:.98rem;line-height:1.35;box-shadow:0 6px 24px rgba(0,0,0,.45)}
+.toast[hidden]{display:none}
+.toast span{flex:1}
+.toast button{border:0;background:var(--ink);color:var(--mist);border-radius:10px;padding:8px 14px;font:inherit;cursor:pointer}
+.agenda-form{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.agenda-form .title{grid-column:1/-1}
+.agenda-form button{grid-column:1/-1;padding:12px;border-radius:10px;border:0;background:var(--ice);color:var(--ink);font:inherit;font-weight:500;cursor:pointer}
+dialog input[type="date"],dialog input[type="time"]{color-scheme:dark}
+.sec{margin:18px 0 4px;font-family:'Oxanium',system-ui,sans-serif;font-size:.95rem;color:var(--ice)}
+.empty{color:var(--dim);font-size:.9rem;padding:6px 0}
+.item{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--line)}
+.item .t{flex:1;min-width:0;line-height:1.35;font-size:.96rem;overflow-wrap:anywhere}
+.item .when{color:var(--dim);font-size:.82rem}
+.item.done .t{text-decoration:line-through;color:var(--dim)}
+.item button,.item a{flex:none;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);background:var(--ink);color:var(--mist);font:inherit;font-size:1rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+
 @media (prefers-reduced-motion:reduce){
   .orb [data-a],.wave{animation:none!important}
 }
@@ -101,9 +121,14 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
 </head>
 <body>
 
+<div class="toast" id="toast" hidden role="alert"><span id="toastText"></span><button type="button" id="toastOk">Ok</button></div>
+
 <header>
   <h1 id="title">Vega</h1>
-  <button class="icon-btn" id="openSettings" aria-label="Impostazioni">⚙</button>
+  <div class="hbtns">
+    <button class="icon-btn" id="openAgenda" aria-label="Agenda">📅<span class="badge" id="badge" hidden></span></button>
+    <button class="icon-btn" id="openSettings" aria-label="Impostazioni">⚙</button>
+  </div>
 </header>
 
 <section class="stage">
@@ -141,6 +166,19 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
   <button type="submit" aria-label="Invia">➤</button>
   <button type="button" class="ghost" id="mic" aria-label="Parla">🎙</button>
 </form>
+
+<dialog id="agenda">
+  <h2>Agenda</h2>
+  <p class="hint">Gli avvisi suonano solo con l'app aperta. Per avvisi sicuri tocca 📅 accanto all'impegno: si apre Google Calendar già compilato.</p>
+  <form class="agenda-form" id="agendaForm" autocomplete="off">
+    <input class="title" id="aTitle" type="text" placeholder="Cosa devi fare?" aria-label="Cosa devi fare">
+    <input id="aDate" type="date" aria-label="Data">
+    <input id="aTime" type="time" aria-label="Ora (facoltativa)">
+    <button type="submit">Aggiungi</button>
+  </form>
+  <div id="agendaList"></div>
+  <div class="row"><button type="button" id="agendaClose">Chiudi</button></div>
+</dialog>
 
 <dialog id="settings">
   <h2>Impostazioni</h2>
@@ -182,7 +220,7 @@ dialog input[type="range"]{padding:0;border:0;background:none;accent-color:var(-
     <button type="button" class="main" id="save">Salva</button>
   </div>
 </dialog>
-  
+
 <script>
 const $ = s => document.querySelector(s);
 const IDLE = 'Tocca il cerchio per parlare.';
@@ -223,6 +261,190 @@ const MODES = {
   spiega: { ask: 'Che argomento vuoi che ti spieghi?' },
   interroga: { ask: 'Su quale argomento vuoi essere interrogato?' }
 };
+
+/* ---------- agenda ---------- */
+const pad = n => String(n).padStart(2, '0');
+const isoDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+function cleanTitle(t){ return String(t).replace(/[\[\]|\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); }
+function validDate(d){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const x = new Date(d + 'T00:00');
+  return !isNaN(x) && isoDate(x) === d;
+}
+function validTime(t){ return t === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(t); }
+function sortKey(i){ return i.date + ' ' + (i.time || '99:99'); }
+function cmp(a, b){
+  const x = sortKey(a), y = sortKey(b);
+  return x < y ? -1 : x > y ? 1 : a.id - b.id;
+}
+function loadAgenda(){
+  try{
+    const raw = JSON.parse(store.get('agenda', '[]'));
+    if(!Array.isArray(raw)) return [];
+    const limit = new Date();
+    limit.setDate(limit.getDate() - 30);
+    const minIso = isoDate(limit);
+    return raw
+      .filter(i => i && typeof i.id === 'number' && cleanTitle(i.title || '') && validDate(i.date || '') && validTime(i.time || '') && i.date >= minIso)
+      .map(i => ({ id: i.id, title: cleanTitle(i.title), date: i.date, time: i.time || '', done: !!i.done, notified: !!i.notified }));
+  }catch(e){ return []; }
+}
+let agenda = loadAgenda();
+function saveAgenda(){ store.set('agenda', JSON.stringify(agenda)); }
+function updateBadge(){
+  const today = isoDate(new Date());
+  const n = agenda.filter(i => !i.done && i.date === today).length;
+  const b = $('#badge');
+  b.textContent = String(n);
+  b.hidden = n === 0;
+}
+function addItem(title, date, time){
+  const t = cleanTitle(title);
+  if(!t || !validDate(date) || !validTime(time) || agenda.length >= 300) return false;
+  const id = agenda.reduce((m, i) => Math.max(m, i.id), 0) + 1;
+  const it = { id, title: t, date, time, done: false, notified: false };
+  if(time && new Date(date + 'T' + time) <= new Date()) it.notified = true;
+  agenda.push(it);
+  saveAgenda();
+  updateBadge();
+  if($('#agenda').open) renderAgenda();
+  return true;
+}
+function applyAgendaCommands(reply){
+  const re = /\[\[(AGGIUNGI|FATTO|ELIMINA)\|([^\]]*)\]\]/g;
+  let failed = false;
+  if(mode === 'chat'){
+    let m;
+    while((m = re.exec(reply)) !== null){
+      const p = m[2].split('|').map(x => x.trim());
+      if(m[1] === 'AGGIUNGI'){
+        if(!addItem(p[0] || '', p[1] || '', p[2] || '')) failed = true;
+      } else {
+        const it = agenda.find(i => i.id === parseInt(p[0], 10));
+        if(!it){ failed = true; continue; }
+        if(m[1] === 'FATTO') it.done = true;
+        else agenda = agenda.filter(i => i !== it);
+      }
+    }
+    saveAgenda();
+    updateBadge();
+    if($('#agenda').open) renderAgenda();
+  }
+  let shown = reply.replace(/\[\[[^\]]*\]\]/g, '').replace(/\s+/g, ' ').trim();
+  if(failed) shown += (shown ? ' ' : '') + 'Però non sono riuscito a salvare tutto: controlla l\'agenda.';
+  return shown || 'Fatto.';
+}
+function agendaPrompt(){
+  const open = agenda.filter(i => !i.done).sort(cmp).slice(0, 30);
+  const list = open.length
+    ? open.map(i => 'id ' + i.id + ', ' + i.date + (i.time ? ' ore ' + i.time : ' tutto il giorno') + ', ' + i.title).join('; ')
+    : 'nessun impegno';
+  return `Gestisci l'agenda dell'utente. Impegni non completati: ${list}. ` +
+    `Quando l'utente ti chiede di aggiungere un impegno o un promemoria, scrivi una breve conferma a voce e poi, alla fine della risposta, il comando [[AGGIUNGI|titolo|AAAA-MM-GG|HH:MM]], lasciando vuota l'ora se non è stata indicata (esempio: [[AGGIUNGI|Dentista|2026-12-11|15:00]]). ` +
+    `Per segnare un impegno come fatto usa [[FATTO|id]], per eliminarlo [[ELIMINA|id]]. ` +
+    `Usa i comandi solo se l'utente lo chiede in modo esplicito, non inventare id e, se la data o l'ora non sono chiare, chiedile prima. ` +
+    `Quando ti chiede cosa ha da fare, rispondi leggendo gli impegni in modo naturale, senza comandi. ` +
+    `Gli avvisi suonano solo con l'app aperta: non puoi far squillare nulla a telefono bloccato, quindi per avvisi sicuri suggerisci il pulsante del calendario accanto all'impegno nell'agenda. `;
+}
+function fmtLocal(d){ return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) + pad(d.getMinutes()) + '00'; }
+function calUrl(it){
+  let dates;
+  if(it.time){
+    const start = new Date(it.date + 'T' + it.time);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    dates = fmtLocal(start) + '/' + fmtLocal(end);
+  } else {
+    const next = new Date(it.date + 'T00:00');
+    next.setDate(next.getDate() + 1);
+    dates = it.date.replace(/-/g, '') + '/' + isoDate(next).replace(/-/g, '');
+  }
+  return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(it.title) + '&dates=' + dates;
+}
+function dayLabel(iso){
+  return new Date(iso + 'T00:00').toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function rowEl(it){
+  const row = document.createElement('div');
+  row.className = 'item' + (it.done ? ' done' : '');
+  const chk = document.createElement('button');
+  chk.type = 'button';
+  chk.textContent = it.done ? '✓' : '○';
+  chk.setAttribute('aria-label', it.done ? 'Segna come da fare' : 'Segna come fatto');
+  chk.onclick = () => { it.done = !it.done; saveAgenda(); updateBadge(); renderAgenda(); };
+  const txt = document.createElement('div');
+  txt.className = 't';
+  const when = document.createElement('div');
+  when.className = 'when';
+  when.textContent = (it.date === isoDate(new Date()) ? '' : dayLabel(it.date) + ' · ') + (it.time || 'tutto il giorno');
+  const name = document.createElement('div');
+  name.textContent = it.title;
+  txt.appendChild(when);
+  txt.appendChild(name);
+  const cal = document.createElement('a');
+  cal.href = calUrl(it);
+  cal.target = '_blank';
+  cal.rel = 'noopener';
+  cal.textContent = '📅';
+  cal.setAttribute('aria-label', 'Aggiungi a Google Calendar');
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.textContent = '✕';
+  del.setAttribute('aria-label', 'Elimina');
+  del.onclick = () => { agenda = agenda.filter(x => x !== it); saveAgenda(); updateBadge(); renderAgenda(); };
+  row.append(chk, txt, cal, del);
+  return row;
+}
+function section(box, title, list, emptyText){
+  if(!list.length && !emptyText) return;
+  const h = document.createElement('div');
+  h.className = 'sec';
+  h.textContent = title;
+  box.appendChild(h);
+  if(!list.length){
+    const p = document.createElement('div');
+    p.className = 'empty';
+    p.textContent = emptyText;
+    box.appendChild(p);
+    return;
+  }
+  list.forEach(it => box.appendChild(rowEl(it)));
+}
+function renderAgenda(){
+  const box = $('#agendaList');
+  box.innerHTML = '';
+  const today = isoDate(new Date());
+  const open = agenda.filter(i => !i.done).sort(cmp);
+  const doneToday = agenda.filter(i => i.done && i.date === today).sort(cmp);
+  section(box, 'Da recuperare', open.filter(i => i.date < today));
+  section(box, 'Oggi', open.filter(i => i.date === today).concat(doneToday), 'Niente in programma oggi.');
+  section(box, 'Prossimi giorni', open.filter(i => i.date > today));
+}
+function showToast(text){
+  const t = $('#toastText');
+  t.textContent = $('#toast').hidden ? text : t.textContent + ' · ' + text;
+  $('#toast').hidden = false;
+}
+function fireReminder(it){
+  it.notified = true;
+  saveAgenda();
+  showToast('Promemoria: ' + it.title);
+  try{ if(navigator.vibrate) navigator.vibrate([200, 100, 200]); }catch(e){}
+  const talking = window.speechSynthesis && speechSynthesis.speaking;
+  if(!busy && !listening && !talking) speak('Promemoria: ' + it.title + '.', { onDone: afterSpeaking });
+  if($('#agenda').open) renderAgenda();
+}
+function checkDue(){
+  const now = new Date();
+  let changed = false;
+  agenda.forEach(it => {
+    if(it.done || it.notified || !it.time) return;
+    const diff = now - new Date(it.date + 'T' + it.time);
+    if(diff < 0) return;
+    if(diff <= 30 * 60 * 1000) fireReminder(it);
+    else { it.notified = true; changed = true; }
+  });
+  if(changed) saveAgenda();
+}
 
 /* ---------- interfaccia ---------- */
 function setState(state, text, isError){
@@ -471,20 +693,22 @@ function systemPrompt(){
     'Parli in italiano con tono calmo, elegante e leggermente ironico, come un maggiordomo digitale competente. ' +
     'Le tue risposte vengono lette ad alta voce: usa frasi semplici, senza elenchi, senza markdown e senza emoji, e scrivi formule e simboli a parole. ' +
     'Se l\'utente sbaglia o dice qualcosa di inesatto, correggilo con garbo invece di dargli ragione. Se non sei sicuro di un dato, di una data o di una formula, dillo apertamente. ' +
-    'In questa versione non hai accesso a internet, all\'agenda né a promemoria reali: se te li chiedono, spiegalo con onestà. ';
+    'Non hai accesso a internet: se serve, dillo con onestà. ';
   if(mode === 'spiega'){
     s += 'Modalità studio: spiegazione. Il livello dello studente è: ' + level + '. ' +
-      'Se l\'argomento non è chiaro, chiedilo. Spiega in modo chiaro, in tre-sei frasi per volta, con un esempio concreto, poi chiedi se vuole continuare o approfondire un punto. ';
+      'Se l\'argomento non è chiaro, chiedilo. Spiega in modo chiaro, in tre-sei frasi per volta, con un esempio concreto, poi chiedi se vuole continuare o approfondire un punto. ' +
+      'In questa modalità non gestisci l\'agenda: se te lo chiedono, suggerisci di passare a Chiacchierata. ';
   } else if(mode === 'interroga'){
     s += 'Modalità studio: interrogazione orale. Il livello dello studente è: ' + level + '. ' +
       'Se non ti ha ancora detto l\'argomento, chiediglielo. Poi fai una sola domanda alla volta. ' +
       'Quando risponde, di\' chiaramente se la risposta è corretta, parzialmente corretta o sbagliata, spiega in poche frasi la risposta giusta se serve, e poi fai la domanda successiva, un po\' più difficile se è andato bene. ' +
       'Non fare complimenti inutili e non dare ragione per cortesia: se la risposta è sbagliata, dillo con garbo ma senza giri di parole. ' +
-      'Dopo cinque domande fai un breve riepilogo di cosa sa bene e cosa deve ripassare, e chiedi se vuole continuare. ';
+      'Dopo cinque domande fai un breve riepilogo di cosa sa bene e cosa deve ripassare, e chiedi se vuole continuare. ' +
+      'In questa modalità non gestisci l\'agenda: se te lo chiedono, suggerisci di passare a Chiacchierata. ';
   } else {
-    s += 'Sii breve: di solito da una a tre frasi. ';
+    s += 'Sii breve: di solito da una a tre frasi. ' + agendaPrompt();
   }
-  return s + 'Data e ora attuali: ' + now + '.';
+  return s + 'Data e ora attuali: ' + now + ' (data di oggi in formato numerico: ' + isoDate(new Date()) + ').';
 }
 
 async function ask(text){
@@ -513,9 +737,10 @@ async function ask(text){
     const reply = (parts || []).map(p => p.text || '').join('').trim();
     if(!reply) throw { status: 0, detail: 'vuota' };
     history.push({ role: 'model', parts: [{ text: reply }] });
-    addMsg('ai', reply);
+    const shown = applyAgendaCommands(reply);
+    addMsg('ai', shown);
     busy = false;
-    speak(reply, { onDone: afterSpeaking });
+    speak(shown, { onDone: afterSpeaking });
   }catch(err){
     history.pop();
     busy = false;
@@ -607,6 +832,26 @@ $('#cont').onclick = () => {
   stopSpeaking();
   listen();
 };
+$('#openAgenda').onclick = () => {
+  $('#aDate').value = isoDate(new Date());
+  renderAgenda();
+  $('#agenda').showModal();
+};
+$('#agendaClose').onclick = () => $('#agenda').close();
+$('#agendaForm').onsubmit = e => {
+  e.preventDefault();
+  const date = $('#aDate').value || isoDate(new Date());
+  if(addItem($('#aTitle').value, date, $('#aTime').value)){
+    $('#aTitle').value = '';
+    $('#aTime').value = '';
+  } else {
+    $('#aTitle').focus();
+  }
+};
+$('#toastOk').onclick = () => { $('#toast').hidden = true; $('#toastText').textContent = ''; };
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'visible') checkDue();
+});
 document.querySelectorAll('.mode').forEach(b => {
   b.onclick = () => setMode(b.getAttribute('data-mode'), true);
 });
@@ -623,6 +868,9 @@ applyTheme(cfg.theme);
 setMode(mode, false);
 applyName();
 fillVoices();
+updateBadge();
+checkDue();
+setInterval(checkDue, 20000);
 if(!cfg.key) setTimeout(() => openSettings(true), 400);
 </script>
 </body>
